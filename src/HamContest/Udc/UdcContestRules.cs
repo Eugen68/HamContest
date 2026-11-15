@@ -184,26 +184,43 @@ public sealed class UdcContestRules : IContestRules
     /// Evaluates a heard station before the exchange is known, against the logged contacts. Unlike
     /// <see cref="Score"/>, it needs no exchange: dupes use callsign, band and mode per <see cref="DupeScope"/>;
     /// multipliers are reported only when their value derives from <paramref name="station"/> alone.
+    /// Scores the whole log on every call; for many stations use <see cref="CreatePreview"/>.
     /// </summary>
     public StationPreview Preview(IEnumerable<Qso> contacts, StationInfo ownStation, StationInfo station, long frequencyHz, ContactMode mode)
-    {
-        ArgumentNullException.ThrowIfNull(contacts); ArgumentNullException.ThrowIfNull(ownStation); ArgumentNullException.ThrowIfNull(station);
-        var logged = contacts.ToList();
-        string band = Bands.FromFrequency(frequencyHz) ?? "";
-        string DupeKey(string call, string qsoBand, ContactMode qsoMode) => Values.Key(call)
-            + (DupeScope == DupeScope.Contest ? "" : "|" + qsoBand) + (DupeScope == DupeScope.BandAndMode ? "|" + qsoMode : "");
-        string candidateKey = DupeKey(station.Callsign, band, mode);
-        bool worked = DupeScope != DupeScope.None && logged.Any(q => DupeKey(q.Station.Callsign, q.Band, q.Mode) == candidateKey);
+        => CreatePreview(contacts, ownStation).Evaluate(station, frequencyHz, mode);
 
+    /// <summary>
+    /// Scores the log once and returns a context that previews any number of heard stations cheaply
+    /// (no rescoring per station). Create a new context whenever the log changes.
+    /// </summary>
+    public StationPreviewContext CreatePreview(IEnumerable<Qso> contacts, StationInfo ownStation)
+    {
+        ArgumentNullException.ThrowIfNull(contacts); ArgumentNullException.ThrowIfNull(ownStation);
+        var logged = contacts.ToList();
+        var worked = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var q in logged) worked.Add(PreviewDupeKey(q.Station.Callsign, q.Band, q.Mode));
+        // multipliers already credited, with the same keys as Score
+        var credited = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in Score(logged, ownStation).Contacts)
+            foreach (var credit in row.NewMultipliers)
+                if (_multipliers.FirstOrDefault(m => m.Group == credit.Group) is { } owner)
+                    credited.Add(credit.Group + "|" + ScopeKey(owner.Scope, row.Qso.Band, row.Qso.Mode) + "|" + credit.Key);
+        return new StationPreviewContext(this, ownStation, worked.ToImmutableHashSet(StringComparer.Ordinal), credited.ToImmutableHashSet(StringComparer.Ordinal));
+    }
+
+    private string PreviewDupeKey(string call, string band, ContactMode mode) => Values.Key(call)
+        + (DupeScope == DupeScope.Contest ? "" : "|" + band) + (DupeScope == DupeScope.BandAndMode ? "|" + mode : "");
+
+    internal StationPreview Evaluate(StationPreviewContext context, StationInfo station, long frequencyHz, ContactMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(station);
+        var ownStation = context.OwnStation;
+        string band = Bands.FromFrequency(frequencyHz) ?? "";
+        bool worked = DupeScope != DupeScope.None && context.Worked.Contains(PreviewDupeKey(station.Callsign, band, mode));
         var news = ImmutableArray.CreateBuilder<MultiplierCredit>();
         if (!worked)
         {
-            // multipliers already credited, with the same keys as Score
-            var credited = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var row in Score(logged, ownStation).Contacts)
-                foreach (var credit in row.NewMultipliers)
-                    if (_multipliers.FirstOrDefault(m => m.Group == credit.Group) is { } owner)
-                        credited.Add(credit.Group + "|" + ScopeKey(owner.Scope, row.Qso.Band, row.Qso.Mode) + "|" + credit.Key);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             var probe = new Qso { Time = DateTimeOffset.UtcNow, FrequencyHz = frequencyHz, Mode = mode, Station = station };
             foreach (var rule in _multipliers)
             {
@@ -212,7 +229,8 @@ public sealed class UdcContestRules : IContestRules
                 string value = MultiplierValue(rule.Selector, probe, ownStation, own: false);
                 if (value.Length == 0) continue;
                 if (rule.ExcludeOwn && value == MultiplierValue(rule.Selector, probe, ownStation, own: true)) continue;
-                if (credited.Add(rule.Group + "|" + ScopeKey(rule.Scope, band, mode) + "|" + value))
+                string key = rule.Group + "|" + ScopeKey(rule.Scope, band, mode) + "|" + value;
+                if (!context.Credited.Contains(key) && seen.Add(key))
                     news.Add(new(rule.Group, value) { CountsForScore = rule.CountsForScore });
             }
         }

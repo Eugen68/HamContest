@@ -76,6 +76,27 @@ public sealed record QsoEvaluation(Qso Qso, bool IsDupe, int Points, ImmutableAr
 /// CQ/ITU zone from the country data, first QSO); exchange-based multipliers are known only after logging.
 /// </summary>
 public sealed record StationPreview(bool IsWorked, bool DupeNeedsExchange, bool IsWorkable, ImmutableArray<MultiplierCredit> NewMultipliers);
+/// <summary>
+/// The log scored once (<see cref="Udc.UdcContestRules.CreatePreview"/>): previews many heard stations
+/// without rescoring. Immutable; create a new one after the log changes.
+/// </summary>
+public sealed class StationPreviewContext
+{
+    private readonly Udc.UdcContestRules _rules;
+    internal StationInfo OwnStation { get; }
+    internal System.Collections.Immutable.ImmutableHashSet<string> Worked { get; }
+    internal System.Collections.Immutable.ImmutableHashSet<string> Credited { get; }
+
+    internal StationPreviewContext(Udc.UdcContestRules rules, StationInfo ownStation,
+        System.Collections.Immutable.ImmutableHashSet<string> worked, System.Collections.Immutable.ImmutableHashSet<string> credited)
+    {
+        _rules = rules; OwnStation = ownStation; Worked = worked; Credited = credited;
+    }
+
+    /// <summary>Same result as <see cref="Udc.UdcContestRules.Preview"/> for the log captured at creation.</summary>
+    public StationPreview Evaluate(StationInfo station, long frequencyHz, ContactMode mode) => _rules.Evaluate(this, station, frequencyHz, mode);
+}
+
 public sealed record ContestScore(long QsoPoints, int Multipliers, long Total, ImmutableArray<QsoEvaluation> Contacts)
 {
     public int ScoringMultipliers { get; init; }
