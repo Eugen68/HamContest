@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using HamContest.Udc;
 
 namespace HamContest.Tests;
 
@@ -56,11 +55,11 @@ public class SessionTests
         Assert.True(session.Score().Contacts[1].IsDupe);
         Assert.Throws<ArgumentException>(() => session.Replace(first with { Sent = first.Sent with { Serial = 99 } }));
         session.Replace(second with { Station = second.Station with { Callsign = "DL2ABC" } });
-        Assert.Equal(4, session.Score().Total);
+        Assert.Equal(2, session.Score().Total);
         session.Replace(second);
         session.Remove(first.Id);
         Assert.False(session.Score().Contacts[0].IsDupe);
-        Assert.Equal(2, session.Score().Total);
+        Assert.Equal(1, session.Score().Total);
     }
 
     [Fact]
@@ -70,7 +69,7 @@ public class SessionTests
         var session = new ContestSession(rules, Fixtures.Own);
         var qso = session.Log(Fixtures.Contact(), session.ReserveSerial());
         var state = session.CaptureState();
-        Assert.Throws<InvalidDataException>(() => ContestSession.Restore(Fixtures.Rules(("PointsPerContact", "99")), state));
+        Assert.Throws<InvalidDataException>(() => ContestSession.Restore(Fixtures.SerialRules(DupeScope.Contest), state));
         Assert.Throws<InvalidDataException>(() => ContestSession.Restore(rules, state with { NextSerial = 1 }));
         Assert.Throws<InvalidDataException>(() => ContestSession.Restore(rules, state with { Contacts = [qso, qso] }));
         Assert.Throws<InvalidDataException>(() => ContestSession.Restore(rules, state with { Version = 2 }));
