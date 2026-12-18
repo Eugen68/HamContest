@@ -1,59 +1,60 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
-using HamContest.Udc;
 
 namespace HamContest;
 
-/// <summary>Explicit UDC format-99 QSO layouts. Never truncates an exchange to make it fit.</summary>
+/// <summary>Cabrillo 3.0 with the QSO columns of the <see cref="ContestDefinition"/>. Never truncates a value.</summary>
 public static class CabrilloExporter
 {
     public static string Export(ContestSession session, IReadOnlyDictionary<string, string>? headers = null)
     {
         ArgumentNullException.ThrowIfNull(session);
-        if (session.Rules is not UdcContestRules rules || !rules.CanExportCabrillo)
-            throw new NotSupportedException("This contest has no supported CabrilloFormat=99 template.");
+        if (session.Rules is not ContestRules rules) throw new NotSupportedException("Cabrillo export needs a ContestDefinition.");
+        var definition = rules.Definition;
         var state = session.CaptureState();
-        var score = rules.Score(state.Contacts, state.OwnStation);
         var lines = new List<string>
         {
-            "START-OF-LOG: 3.0", "CREATED-BY: HamContest 0.1", "CONTEST: " + rules.CabrilloName,
-            "CALLSIGN: " + state.OwnStation.Callsign, "CLAIMED-SCORE: " + score.Total.ToString(CultureInfo.InvariantCulture)
+            "START-OF-LOG: 3.0", "CREATED-BY: HamContest 0.2", "CONTEST: " + definition.CabrilloName, "CALLSIGN: " + state.OwnStation.Callsign
         };
         foreach (var pair in headers ?? new Dictionary<string, string>())
         {
             string key = Values.Key(pair.Key);
-            if (!Regex.IsMatch(key, "^[A-Z][A-Z0-9-]*$") || key is "START-OF-LOG" or "END-OF-LOG" or "CREATED-BY" or "CONTEST" or "CALLSIGN" or "CLAIMED-SCORE" or "QSO" or "X-QSO")
+            if (!Regex.IsMatch(key, "^[A-Z][A-Z0-9-]*$") || key is "START-OF-LOG" or "END-OF-LOG" or "CREATED-BY" or "CONTEST" or "CALLSIGN" or "QSO" or "X-QSO")
                 throw new ArgumentException($"Invalid or reserved Cabrillo header '{key}'.", nameof(headers));
             lines.Add(key + ": " + pair.Value);
         }
+        string[] sent = ContestDefinition.Tokens(definition.CabrilloSent), received = ContestDefinition.Tokens(definition.CabrilloReceived);
         foreach (var contact in state.Contacts.OrderBy(q => q.Time))
         {
-            string mode = contact.Mode switch
-            {
-                ContactMode.CW => "CW", ContactMode.SSB => "PH", ContactMode.RTTY => "RY",
-                _ => throw new NotSupportedException($"Cabrillo mode mapping for {contact.Mode} is not supported yet.")
-            };
+            if (contact.Mode != ContactMode.RTTY) throw new NotSupportedException($"Cabrillo mode mapping for {contact.Mode} is not supported.");
             var line = new StringBuilder("QSO: ");
             line.Append(((contact.FrequencyHz + 500) / 1000).ToString(CultureInfo.InvariantCulture).PadLeft(5));
-            line.Append(' ').Append(mode).Append(' ').Append(contact.Time.UtcDateTime.ToString("yyyy-MM-dd HHmm", CultureInfo.InvariantCulture));
-            line.Append(' ').Append(Fit(state.OwnStation.Callsign, 13, "own callsign"));
-            string sent = string.Join(" ", new[] { contact.Sent.Serial?.ToString("D3", CultureInfo.InvariantCulture), contact.Sent.Value }.Where(s => !string.IsNullOrEmpty(s)));
-            string[] sentParts = sent.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            foreach (var field in rules.CabrilloFields)
+            line.Append(" RY ").Append(contact.Time.UtcDateTime.ToString("yyyy-MM-dd HHmm", CultureInfo.InvariantCulture));
+            line.Append(' ').Append(Column(state.OwnStation.Callsign, 13, "own callsign"));
+            foreach (string token in sent)
             {
-                if (field.Name == "Space") { line.Append(' ', field.Width); continue; }
-                string value = field.Name switch
+                string value = token switch
                 {
-                    "SNT" => contact.Sent.Report, "SentNr" => contact.Sent.Serial?.ToString("D3", CultureInfo.InvariantCulture) ?? "",
-                    "CallSign" => Values.Key(contact.Station.Callsign), "RCV" => contact.Received.Report,
-                    "RcvNr" => contact.Received.Serial?.ToString("D3", CultureInfo.InvariantCulture) ?? "",
-                    "Comment" => contact.Received.Comment, "GridSquare" => Values.Key(contact.Received.Grid),
-                    "Exchange1" => contact.Received.Value, "Name" => contact.Received.Name, "SentExch" => sent,
-                    "SentExchPart1" => sentParts.ElementAtOrDefault(0) ?? "", "SentExchPart2" => sentParts.ElementAtOrDefault(1) ?? "",
-                    "SentExchPart3" => sentParts.ElementAtOrDefault(2) ?? "", _ => throw new NotSupportedException(field.Name)
+                    "rst" => contact.Sent.Report, "nr" => Serial(contact.Sent.Serial), "txt" => contact.Sent.Value.Trim(),
+                    "time" => contact.Sent.Misc, _ => token[1..]
                 };
-                line.Append(' ').Append(Fit(value, field.Width, field.Name));
+                line.Append(' ').Append(Column(value, token == "txt" ? 0 : Width(token), "sent " + token));
+            }
+            line.Append(' ').Append(Column(Values.Key(contact.Station.Callsign), 13, "callsign"));
+            foreach (string token in received)
+            {
+                string[] parts = token.Split(':', 2);
+                string value = "";
+                foreach (string part in parts[0].Split('|'))
+                {
+                    var field = ContestDefinition.ReceivedColumn(part)!.Value;
+                    value = field == ContestField.Serial ? Serial(contact.Received.Serial) : ContestRules.Value(contact.Received, field).Trim();
+                    if (value.Length != 0) break;
+                }
+                if (value.Length == 0 && parts.Length == 2) value = parts[1];
+                if (value.Length == 0) value = "-";
+                line.Append(' ').Append(Column(Values.Key(value), Width(parts[0]), "received " + parts[0]));
             }
             lines.Add(line.ToString().TrimEnd());
         }
@@ -63,10 +64,12 @@ public static class CabrilloExporter
         return string.Join("\r\n", lines) + "\r\n";
     }
 
-    private static string Fit(string value, int width, string field)
+    private static string Serial(int? number) => number?.ToString("D3", CultureInfo.InvariantCulture) ?? "";
+    private static int Width(string token) => token switch { "rst" => 3, "nr" or "time" => 4, _ => 6 };
+
+    private static string Column(string value, int width, string field)
     {
-        if (width == 0) return value;
-        if (value.Length > width) throw new InvalidOperationException($"{field} is {value.Length} characters but template allows {width}; export would lose data.");
+        if (value.Contains(' ') && width != 0) throw new InvalidOperationException($"{field} '{value}' contains a space; Cabrillo columns are separated by spaces.");
         return value.PadRight(width);
     }
 }

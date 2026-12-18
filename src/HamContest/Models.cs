@@ -68,32 +68,31 @@ public sealed record MultiplierCredit(int Group, string Key)
 public sealed record QsoEvaluation(Qso Qso, bool IsDupe, int Points, ImmutableArray<MultiplierCredit> NewMultipliers);
 
 /// <summary>
-/// A heard station before its exchange is known (<see cref="Udc.UdcContestRules.Preview"/>), e.g. for
+/// A heard station before its exchange is known (<see cref="ContestRules.Preview"/>), e.g. for
 /// coloring decoded callsigns. <see cref="IsWorked"/>: the callsign is already in the log within the dupe
-/// scope (band/mode). When <see cref="DupeNeedsExchange"/> is true the definition adds an exchange-based
-/// dupe criterion, so a worked station may still be a valid new contact. <see cref="NewMultipliers"/>
-/// lists only multipliers whose value comes from the station itself (country, WPX prefix, callsign,
-/// CQ/ITU zone from the country data, first QSO); exchange-based multipliers are known only after logging.
+/// scope (band/mode). <see cref="DupeNeedsExchange"/> is kept for compatibility and is always false.
+/// <see cref="NewMultipliers"/> lists only multipliers whose value comes from the station itself (country,
+/// WPX prefix, CQ zone from the country data); exchange-based multipliers are known only after logging.
 /// </summary>
 public sealed record StationPreview(bool IsWorked, bool DupeNeedsExchange, bool IsWorkable, ImmutableArray<MultiplierCredit> NewMultipliers);
 /// <summary>
-/// The log scored once (<see cref="Udc.UdcContestRules.CreatePreview"/>): previews many heard stations
+/// The log scored once (<see cref="ContestRules.CreatePreview"/>): previews many heard stations
 /// without rescoring. Immutable; create a new one after the log changes.
 /// </summary>
 public sealed class StationPreviewContext
 {
-    private readonly Udc.UdcContestRules _rules;
+    private readonly ContestRules _rules;
     internal StationInfo OwnStation { get; }
     internal System.Collections.Immutable.ImmutableHashSet<string> Worked { get; }
     internal System.Collections.Immutable.ImmutableHashSet<string> Credited { get; }
 
-    internal StationPreviewContext(Udc.UdcContestRules rules, StationInfo ownStation,
+    internal StationPreviewContext(ContestRules rules, StationInfo ownStation,
         System.Collections.Immutable.ImmutableHashSet<string> worked, System.Collections.Immutable.ImmutableHashSet<string> credited)
     {
         _rules = rules; OwnStation = ownStation; Worked = worked; Credited = credited;
     }
 
-    /// <summary>Same result as <see cref="Udc.UdcContestRules.Preview"/> for the log captured at creation.</summary>
+    /// <summary>Same result as <see cref="ContestRules.Preview"/> for the log captured at creation.</summary>
     public StationPreview Evaluate(StationInfo station, long frequencyHz, ContactMode mode) => _rules.Evaluate(this, station, frequencyHz, mode);
 }
 
@@ -102,7 +101,7 @@ public sealed record ContestScore(long QsoPoints, int Multipliers, long Total, I
     public int ScoringMultipliers { get; init; }
 }
 
-/// <summary>Rules may come from UDC or a host implementation. DefinitionId must change when rules change.</summary>
+/// <summary>Rules come from a <see cref="ContestDefinition"/> or a host implementation. DefinitionId must change when rules change.</summary>
 public interface IContestRules
 {
     string Name { get; }
